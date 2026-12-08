@@ -133,33 +133,60 @@
       uploadedAt: row.created_at, objectPath: row.object_path, url: publicUrl(row.object_path)
     }; });
   }
-
-  async function listNotes(parcelId) {
-    var id = Number(parcelId);
-    if (!Number.isInteger(id) || id < 1 || id > 79) throw new Error('Choose a parcel from 1 to 79.');
+  async function listSites() {
     if (!ready()) return [];
-    var rows = await request('/rest/v1/land_parcel_site_notes?select=id,parcel_id,note,created_at&parcel_id=eq.' +
-      encodeURIComponent(id) + '&order=created_at.desc');
+    var rows = await request('/rest/v1/land_parcel_sites?select=*&order=site_number.asc');
     return (rows || []).map(function (row) {
-      return { id: row.id, parcelId: Number(row.parcel_id), note: row.note, createdAt: row.created_at };
+      return { id: row.id, siteNumber: Number(row.site_number), sourceParcelId: row.source_parcel_id == null ? null : Number(row.source_parcel_id),
+        isActive: row.is_active, geometryType: row.geometry_type,
+        coordinates: row.coordinates, constituency: row.constituency, taluk: row.taluk,
+        hobli: row.hobli, village: row.village, surveyNo: row.survey_no,
+        status: row.status, areaAcres: Number(row.area_acres), areaGuntas: Number(row.area_guntas),
+        surveyDate: row.survey_date, coordinateSource: row.coordinate_source,
+        updatedBy: row.updated_by, updatedAt: row.updated_at };
     });
   }
-  async function addNote(parcelId, note) {
-    var id = Number(parcelId), value = String(note || '').trim();
-    if (!Number.isInteger(id) || id < 1 || id > 79) throw new Error('Choose a parcel from 1 to 79.');
-    if (!value || value.length > 5000) throw new Error('Notes must be between 1 and 5,000 characters.');
-    if (!ready()) throw new Error('Online notes storage is not configured yet.');
-    await token();
-    var session = readSession();
-    if (!(await isApproved(session))) throw new Error('Only approved editors can add site notes.');
-    var rows = await request('/rest/v1/land_parcel_site_notes', {
-      auth: true, method: 'POST',
-      headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
-      body: JSON.stringify({ parcel_id: id, note: value, created_by: session.user.id })
-    });
-    return rows && rows[0] ? {
-      id: rows[0].id, parcelId: Number(rows[0].parcel_id), note: rows[0].note, createdAt: rows[0].created_at
-    } : null;
+  async function saveSite(value) {
+    var s = readSession();
+    if (!(await isApproved(s))) throw new Error('Sign in as an approved editor to save survey data.');
+    var body = { source_parcel_id: value.sourceParcelId || null, geometry_type: value.geometryType || null,
+      coordinates: value.coordinates, constituency: value.constituency, taluk: value.taluk,
+      hobli: value.hobli, village: value.village, survey_no: value.surveyNo,
+      status: value.status, area_acres: value.areaAcres, area_guntas: value.areaGuntas,
+      survey_date: value.surveyDate || null, coordinate_source: value.coordinateSource || 'Field survey',
+      is_active: value.isActive === false ? false : true, updated_by: s.user.email, updated_at: new Date().toISOString() };
+    var saved;
+    if (value.id) {
+      saved = await request('/rest/v1/land_parcel_sites?id=eq.' + encodeURIComponent(value.id), {
+        auth: true, method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: JSON.stringify(body)
+      });
+    } else if (value.sourceParcelId) {
+      saved = await request('/rest/v1/land_parcel_sites?on_conflict=source_parcel_id', {
+        auth: true, method: 'POST', headers: { 'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify(body)
+      });
+    } else {
+      saved = await request('/rest/v1/land_parcel_sites', {
+        auth: true, method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: JSON.stringify(body)
+      });
+    }
+    return saved && saved[0] ? saved[0] : null;
+  }
+  async function removeSite(value) {
+    var s = readSession();
+    if (!(await isApproved(s))) throw new Error('Sign in as an approved editor to remove a site.');
+    if (value.sourceParcelId) {
+      await request('/rest/v1/land_parcel_sites?id=eq.' + encodeURIComponent(value.id), {
+        auth: true, method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ is_active: false, updated_by: s.user.email, updated_at: new Date().toISOString() })
+      });
+    } else {
+      var mediaRows = await request('/rest/v1/land_parcel_media?select=id&parcel_id=eq.' + encodeURIComponent(value.siteNumber), { auth: true });
+      for (var i = 0; i < (mediaRows || []).length; i += 1) await remove(mediaRows[i].id);
+      await request('/rest/v1/land_parcel_sites?id=eq.' + encodeURIComponent(value.id), {
+        auth: true, method: 'DELETE'
+      });
+    }
   }
   function fileInfo(file) {
     var ext = String(file.name).split('.').pop().toLowerCase();
@@ -180,7 +207,7 @@
     if (!response.ok) throw new Error('Could not remove the stored media file.');
   }
   async function upload(parcelId, file, replaceId) {
-    if (!Number.isInteger(Number(parcelId)) || Number(parcelId) < 1 || Number(parcelId) > 79) throw new Error('Choose a parcel from 1 to 79.');
+    if (!Number.isInteger(Number(parcelId)) || Number(parcelId) < 1 || Number(parcelId) > 999999) throw new Error('Choose a valid site from the register.');
     var fileData = fileInfo(file), access = await token();
     if (!(await isApproved(readSession()))) throw new Error('This account is not approved to manage media.');
     var old = null;
@@ -230,7 +257,8 @@
   root.LandParcelMedia = {
     ready: ready, getAccess: getAccess, signIn: signIn, sendPasswordReset: sendPasswordReset,
     consumeAuthCallback: consumeAuthCallback, setPassword: setPassword,
-    clearSession: clearSession, list: list, listNotes: listNotes, addNote: addNote, upload: upload, remove: remove,
+    clearSession: clearSession, list: list, upload: upload, remove: remove,
+    listSites: listSites, saveSite: saveSite, removeSite: removeSite,
     fileInfo: fileInfo, maxBytes: MAX_BYTES
   };
 })(window);

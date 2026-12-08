@@ -51,7 +51,7 @@
           <div>
             <div class="eyebrow">LAND PARCEL REGISTER <span class="eyebrow-line"></span> 20 NOV 2026</div>
             <h1>Land bank overview</h1>
-            <p class="heading-copy">A working view of the primary register entries (1–79) from the latest land inspection PDF.</p>
+            <p class="heading-copy">The source register plus field-surveyed sites added by approved editors.</p>
           </div>
           <button class="primary-button" id="open-register" type="button"><span class="button-grid" aria-hidden="true"></span>Browse parcels</button>
         </div>
@@ -127,7 +127,7 @@
             <div class="coordinates-stat"><strong>0</strong><span>machine-readable coordinates in this source</span></div>
           </article>
         </div>
-        <div class="data-note"><span class="note-mark">i</span><p>This dashboard covers the primary register rows 1–79, whose subtotal is 496 acres 34 guntas. The PDF’s separate “ಉಳಿಕೆ” (remaining) section, rows 80–103, is excluded. Status extents are shown as entered and may not reconcile with the parcel total. Use the source row or PDF to verify legal and survey notes.</p></div>
+        <div class="data-note"><span class="note-mark">i</span><p>The original register contains rows 1–79. New field-survey sites receive dashboard site numbers beginning at 080; those numbers are not PDF row numbers. The PDF’s separate “ಉಳಿಕೆ” (remaining) section, rows 80–103, remains outside this register. Use the source PDF and survey records to verify legal and boundary details.</p></div>
       </section>
 
       <section id="parcels-page" class="page-section hidden">
@@ -178,6 +178,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="./media-config.js"></script>
   <script src="./media-cloud.js"></script>
+  <script src="./geo-export.js"></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

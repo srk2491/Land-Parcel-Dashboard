@@ -1,10 +1,11 @@
 (function () {
   "use strict";
-  var state = { page: "overview", parcels: [], data: null, search: "", constituency: "all", taluk: "all", status: "all", sort: "id", selected: null, toastTimer: null };
+  var state = { page: "overview", parcels: [], data: null, locations: [], search: "", constituency: "all", taluk: "all", status: "all", sort: "id", selected: null, toastTimer: null };
   var $ = function (selector) { return document.querySelector(selector); };
   var $$ = function (selector) { return Array.prototype.slice.call(document.querySelectorAll(selector)); };
   var statusNames = {};
   function areaInGuntas(p) { return Number(p.areaAcres || 0) * 40 + Number(p.areaGuntas || 0); }
+  function statusKey(label) { return String(label || "other").toLocaleLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"") || "other"; }
   function formatExtent(acres, guntas) { return Number(acres || 0) + " ac " + Number(guntas || 0) + " g"; }
   function normalizedArea(acres, guntas) {
     var total = Number(acres || 0) * 40 + Number(guntas || 0);
@@ -43,13 +44,14 @@
     return (p.statusExtents || []).find(function (entry) { return entry.key === key; });
   }
   function renderSummary() {
-    var summary = state.data.summary;
-    $("#parcel-count").textContent = summary.parcelCount.toLocaleString("en-IN");
-    $("#nav-count").textContent = summary.parcelCount.toLocaleString("en-IN");
-    $("#total-area").textContent = formatExtent(summary.normalizedAcres, summary.normalizedGuntas);
-    var available = summary.statusTotals.available;
-    $("#available-count").textContent = available.parcelCount.toLocaleString("en-IN");
-    $("#available-area").textContent = formatNormalized(available.acres, available.guntas) + " recorded in that column";
+    var total = state.parcels.reduce(function (sum,p) { return sum + areaInGuntas(p); },0);
+    var available = state.parcels.filter(function (p) { return (p.statusExtents || []).some(function (entry) { return entry.key === "available" || entry.label.toLocaleLowerCase() === "available at site"; }); });
+    var availableArea = available.reduce(function (sum,p) { return sum + areaInGuntas(p); },0);
+    $("#parcel-count").textContent = state.parcels.length.toLocaleString("en-IN");
+    $("#nav-count").textContent = state.parcels.length.toLocaleString("en-IN");
+    $("#total-area").textContent = formatNormalized(Math.floor(total/40),total%40);
+    $("#available-count").textContent = available.length.toLocaleString("en-IN");
+    $("#available-area").textContent = formatNormalized(Math.floor(availableArea/40),availableArea%40) + " recorded in the available status";
     $("#photo-count").textContent = state.parcels.filter(function (p) { return Boolean(p.photo); }).length.toLocaleString("en-IN");
     renderConstituencyChart();
     renderStatusChart();
@@ -70,10 +72,9 @@
     }).join("");
   }
   function renderStatusChart() {
-    var totals = state.data.summary.statusTotals;
-    var rows = state.data.statusCategories.map(function (category) {
-      return { key: category.key, label: category.label, count: totals[category.key] ? totals[category.key].parcelCount : 0 };
-    }).filter(function (row) { return row.count > 0; });
+    var groups = {};
+    state.parcels.forEach(function (parcel) { (parcel.statusExtents || []).forEach(function (entry) { var label = entry.label || "Other"; groups[label] = (groups[label] || 0) + 1; }); });
+    var rows = Object.keys(groups).map(function (label) { return { key: statusKey(label), label: label, count: groups[label] }; });
     var max = Math.max.apply(null, rows.map(function (r) { return r.count; })) || 1;
     $("#status-chart").innerHTML = rows.map(function (r) {
       return '<div class="status-item"><div class="status-item-top"><span class="status-name">' + escapeHtml(r.label) + '</span><strong class="status-count">' + r.count + '</strong></div><div class="status-track"><div class="status-fill" style="width:' + Math.max(2,Math.round(r.count/max*100)) + '%"></div></div></div>';
@@ -91,8 +92,8 @@
     var taluks = Array.from(new Set(state.parcels.map(function (p) { return p.taluk; }))).sort();
     $("#constituency-filter").innerHTML = '<option value="all">All constituencies</option>' + constituencies.map(function (v) { return '<option value="' + escapeHtml(v) + '">' + escapeHtml(v) + '</option>'; }).join("");
     $("#taluk-filter").innerHTML = '<option value="all">All taluks</option>' + taluks.map(function (v) { return '<option value="' + escapeHtml(v) + '">' + escapeHtml(v) + '</option>'; }).join("");
-    $("#status-filter").innerHTML = '<option value="all">All status tags</option>' + state.data.statusCategories.filter(function (v) { return state.data.summary.statusTotals[v.key] && state.data.summary.statusTotals[v.key].parcelCount > 0; }).map(function (v) { return '<option value="' + escapeHtml(v.key) + '">' + escapeHtml(v.label) + '</option>'; }).join("");
-    state.data.statusCategories.forEach(function (entry) { statusNames[entry.key] = entry.label; });
+    var labels = Array.from(new Set(state.parcels.reduce(function (all,p) { return all.concat((p.statusExtents || []).map(function (entry) { return entry.label; })); },[]))).sort();
+    $("#status-filter").innerHTML = '<option value="all">All status tags</option>' + labels.map(function (label) { var key = statusKey(label); statusNames[key] = label; return '<option value="' + escapeHtml(key) + '">' + escapeHtml(label) + '</option>'; }).join("");
   }
   function filteredParcels() {
     var search = state.search.trim().toLocaleLowerCase();
@@ -100,7 +101,7 @@
       var matchesSearch = !search || [p.id,p.constituency,p.taluk,p.hobli,p.village,p.surveyNo].join(" ").toLocaleLowerCase().indexOf(search) >= 0;
       var matchesConstituency = state.constituency === "all" || p.constituency === state.constituency;
       var matchesTaluk = state.taluk === "all" || p.taluk === state.taluk;
-      var matchesStatus = state.status === "all" || (p.statusExtents || []).some(function (entry) { return entry.key === state.status; });
+      var matchesStatus = state.status === "all" || (p.statusExtents || []).some(function (entry) { return (entry.key || statusKey(entry.label)) === state.status; });
       return matchesSearch && matchesConstituency && matchesTaluk && matchesStatus;
     });
     if (state.sort === "area-desc") result.sort(function (a,b) { return areaInGuntas(b)-areaInGuntas(a); });
@@ -126,7 +127,8 @@
     $(".parcel-table").classList.toggle("hidden",rows.length === 0);
     $("#parcel-table-body").innerHTML = rows.map(function (p) {
       var location = '<div class="location-main">' + escapeHtml(p.village) + '</div><div class="location-sub">' + escapeHtml(p.hobli) + ' hobli · ' + escapeHtml(p.taluk) + ' taluk</div>';
-      return '<tr class="parcel-row" data-open-id="' + p.id + '" tabindex="0" aria-label="Open parcel ' + p.id + ', ' + escapeHtml(p.village) + ', survey ' + escapeHtml(p.surveyNo) + '"><td class="id-cell">' + String(p.id).padStart(3,"0") + '</td><td>' + location + '</td><td class="survey-cell">' + escapeHtml(p.surveyNo) + '</td><td class="constituency-cell">' + escapeHtml(p.constituency) + '</td><td class="area-cell">' + formatExtent(p.areaAcres,p.areaGuntas) + '</td><td><div class="status-chips">' + statusChips(p,2) + '</div></td><td class="photo-cell"><img class="photo-thumb" src="' + escapeHtml(p.photo) + '" alt="GPS photo for parcel ' + p.id + '" loading="lazy"></td></tr>';
+      var photo = p.photo ? '<img class="photo-thumb" src="' + escapeHtml(p.photo) + '" alt="GPS photo for parcel ' + p.id + '" loading="lazy">' : '<span class="location-sub">—</span>';
+      return '<tr class="parcel-row" data-open-id="' + p.id + '" tabindex="0" aria-label="Open parcel ' + p.id + ', ' + escapeHtml(p.village) + ', survey ' + escapeHtml(p.surveyNo) + '"><td class="id-cell">' + String(p.id).padStart(3,"0") + '</td><td>' + location + '</td><td class="survey-cell">' + escapeHtml(p.surveyNo) + '</td><td class="constituency-cell">' + escapeHtml(p.constituency) + '</td><td class="area-cell">' + formatExtent(p.areaAcres,p.areaGuntas) + '</td><td><div class="status-chips">' + statusChips(p,2) + '</div></td><td class="photo-cell">' + photo + '</td></tr>';
     }).join("");
     $$(".parcel-row").forEach(function (row) {
       row.addEventListener("click",function () { openParcel(Number(row.getAttribute("data-open-id"))); });
@@ -145,173 +147,70 @@
     var target = $("#field-media");
     if (!target) return;
     target.innerHTML = '<p class="media-loading">Loading site photos and videos…</p>';
-    var media = window.LandParcelMedia;
-    if (!media || !media.ready()) {
-      target.innerHTML = '<p class="media-error">Online media storage is not configured yet.</p>';
+    if (!window.LandParcelMedia || !window.LandParcelMedia.ready()) {
+      target.innerHTML = '<p class="media-readonly">Online photo and video storage has not been configured yet.</p>';
       return;
     }
-    Promise.all([media.list(parcelId), media.getAccess()]).then(function (results) {
+    Promise.all([window.LandParcelMedia.list(parcelId), window.LandParcelMedia.getAccess()]).then(function (results) {
       renderParcelMedia(parcelId, results[0], results[1]);
-    }).catch(function (error) {
+    }).catch(function () {
       if (state.selected && state.selected.id === parcelId) {
-        target.innerHTML = '<p class="media-error">' + escapeHtml(error && error.message ? error.message : "The media library could not be loaded.") + '</p>';
+        $("#field-media").innerHTML = '<p class="media-error">The media library could not be loaded. Try closing and reopening this parcel.</p>';
       }
     });
   }
   function renderParcelMedia(parcelId, items, access) {
     if (!state.selected || state.selected.id !== parcelId) return;
-    items = Array.isArray(items) ? items : [];
-    access = access || {};
     var cards = items.map(function (item) {
-      var url = escapeHtml(item.url || "");
+      var url = item.url;
       var preview = item.mediaType === "video"
-        ? '<video controls preload="metadata" src="' + url + '" aria-label="Video for parcel ' + parcelId + '"></video>'
-        : '<a href="' + url + '" target="_blank" rel="noreferrer"><img src="' + url + '" alt="Uploaded site photo: ' + escapeHtml(item.fileName) + '" loading="lazy"></a>';
+        ? '<video controls preload="metadata" src="' + escapeHtml(url) + '" aria-label="Video for parcel ' + parcelId + '"></video>'
+        : '<a href="' + escapeHtml(url) + '" target="_blank" rel="noreferrer"><img src="' + escapeHtml(url) + '" alt="Uploaded site photo: ' + escapeHtml(item.fileName) + '" loading="lazy"></a>';
       return '<article class="media-card">' + preview + '<div class="media-card-info"><strong title="' + escapeHtml(item.fileName) + '">' + escapeHtml(item.fileName) + '</strong><span>' + (item.mediaType === "video" ? "Video" : "Photo") + ' · ' + formatBytes(item.sizeBytes) + '</span></div></article>';
     }).join("");
-    var managerUrl = './media-admin.html?parcel=' + encodeURIComponent(parcelId);
     var editor = access.isAdmin
-      ? '<a class="media-signin" href="' + escapeHtml(managerUrl) + '" target="_top">Manage parcel media</a>'
-      : (access.signedIn
-        ? '<p class="media-readonly">Media editing is restricted to approved editors.</p>'
-        : '<a class="media-signin" href="' + escapeHtml(managerUrl) + '" target="_top">Sign in to upload photos or videos</a>');
+      ? '<a class="media-signin" href="/media-admin.html?parcel=' + encodeURIComponent(parcelId) + '">Manage photos and videos for this parcel</a>'
+      : (!access.signedIn
+        ? '<a class="media-signin" href="/media-admin.html?parcel=' + encodeURIComponent(parcelId) + '">Sign in to upload media</a>'
+        : '<p class="media-readonly">Media editing is restricted to approved editors.</p>');
     var empty = items.length ? '' : '<p class="media-empty">No high-resolution photos or videos have been uploaded for this parcel yet.</p>';
-    $("#field-media").innerHTML = '<p class="media-visibility-note">Uploaded media is visible to anyone who can open this dashboard.</p>' + (items.length ? '<div class="media-gallery">' + cards + '</div>' : empty) + editor;
-  }
-
-  function loadParcelNotes(parcelId) {
-    var target = $("#field-notes");
-    if (!target) return;
-    target.innerHTML = '<p class="media-loading">Loading site notes…</p>';
-    var media = window.LandParcelMedia;
-    if (!media || !media.ready() || typeof media.listNotes !== "function") {
-      target.innerHTML = '<p class="media-error">Online notes storage is not configured yet.</p>';
-      return;
-    }
-    Promise.all([media.listNotes(parcelId), media.getAccess()]).then(function (results) {
-      renderParcelNotes(parcelId, results[0], results[1]);
-    }).catch(function (error) {
-      if (state.selected && state.selected.id === parcelId) {
-        target.innerHTML = '<p class="media-error">Could not load site notes. Confirm the notes SQL setup has been run in Supabase.</p><p class="media-error">' + escapeHtml(error && error.message ? error.message : "The notes library could not be loaded.") + '</p>';
-      }
-    });
-  }
-  function renderParcelNotes(parcelId, items, access) {
-    if (!state.selected || state.selected.id !== parcelId) return;
-    items = Array.isArray(items) ? items : [];
-    access = access || {};
-    var notes = items.map(function (item) {
-      var createdAt = item.createdAt ? new Date(item.createdAt) : null;
-      var dateText = createdAt && !Number.isNaN(createdAt.getTime())
-        ? createdAt.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })
-        : "";
-      return '<article class="site-note"><time class="site-note-meta" datetime="' + escapeHtml(item.createdAt || "") + '">' + escapeHtml(dateText) + '</time><p class="site-note-body">' + escapeHtml(item.note) + '</p></article>';
-    }).join("");
-    var managerUrl = './media-admin.html?parcel=' + encodeURIComponent(parcelId);
-    var editor = access.isAdmin
-      ? '<form id="site-note-form" class="site-note-form"><label for="site-note-input">Add a note</label><textarea id="site-note-input" name="note" rows="4" maxlength="5000" placeholder="Write an update about this site…" required></textarea><div class="site-note-form-footer"><span>Up to 5,000 characters</span><button type="submit">Save note</button></div><p id="site-note-status" class="site-note-status" role="status" aria-live="polite"></p></form>'
-      : (access.signedIn
-        ? '<p class="media-readonly">Only approved editors can add notes.</p>'
-        : '<a class="media-signin" href="' + escapeHtml(managerUrl) + '" target="_top">Sign in to add a note</a>');
-    var empty = items.length ? "" : '<p class="media-empty">No notes have been added for this site yet.</p>';
-    $("#field-notes").innerHTML = '<p class="site-notes-visibility">Notes are shared with everyone who can view this dashboard. Avoid adding personal or confidential information.</p>' +
-      (items.length ? '<div class="site-note-list">' + notes + '</div>' : empty) + editor;
-    var form = $("#site-note-form");
-    if (form) form.addEventListener("submit", async function (event) {
-      event.preventDefault();
-      var input = $("#site-note-input");
-      var status = $("#site-note-status");
-      var button = form.querySelector('button[type="submit"]');
-      var note = input.value.trim();
-      if (!note) { status.textContent = "Write a note before saving."; return; }
-      button.disabled = true;
-      status.textContent = "Saving note…";
-      try {
-        await media.addNote(parcelId, note);
-        showToast("Note added to this site");
-        await loadParcelNotes(parcelId);
-      } catch (error) {
-        status.textContent = error && error.message ? error.message : "Could not save this note.";
-        button.disabled = false;
-      }
-    });
-  }
-  function uploadPart(url, blob, onProgress) {
-    return new Promise(function (resolve, reject) {
-      var xhr = new XMLHttpRequest();
-      xhr.open("PUT", url);
-      xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      xhr.upload.addEventListener("progress", function (event) { if (event.lengthComputable) onProgress(event.loaded, event.total); });
-      xhr.onload = function () {
-        var result;
-        try { result = JSON.parse(xhr.responseText); } catch (_) { result = {}; }
-        if (xhr.status < 200 || xhr.status >= 300) reject(new Error(result.error || "A video or photo part failed to upload"));
-        else resolve(result);
-      };
-      xhr.onerror = function () { reject(new Error("Network error while uploading media")); };
-      xhr.send(blob);
-    });
-  }
-  async function uploadMediaFiles(files, parcelId, replaceId) {
-    var status = $("#media-upload-status");
-    var progress = $("#media-progress");
-    if (!files.length || !status || !progress) return;
-    var maxBytes = 1024 * 1024 * 1024;
-    for (var f = 0; f < files.length; f += 1) {
-      var file = files[f];
-      if (file.size > maxBytes) { status.textContent = file.name + " is larger than 1 GB."; continue; }
-      status.textContent = "Preparing " + file.name + "…";
-      progress.hidden = false; progress.max = file.size; progress.value = 0;
-      var session = null;
-      try {
-        var initResponse = await fetch("/api/media/upload/init", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcelId: parcelId, fileName: file.name, mimeType: file.type, sizeBytes: file.size, replaceId: replaceId }) });
-        var init = await initResponse.json();
-        if (!initResponse.ok) throw new Error(init.error || "Could not start upload");
-        session = init;
-        var parts = [];
-        var partSize = Number(init.partSize) || 8 * 1024 * 1024;
-        var uploadedBefore = 0;
-        for (var start = 0, partNumber = 1; start < file.size; start += partSize, partNumber += 1) {
-          var chunk = file.slice(start, Math.min(start + partSize, file.size));
-          status.textContent = "Uploading " + file.name + " · part " + partNumber + " of " + Math.ceil(file.size / partSize);
-          var part = await uploadPart("/api/media/upload/part?key=" + encodeURIComponent(init.key) + "&uploadId=" + encodeURIComponent(init.uploadId) + "&partNumber=" + partNumber, chunk, function (loaded) { progress.value = Math.min(file.size, uploadedBefore + loaded); });
-          parts.push({ partNumber: partNumber, etag: part.etag });
-          uploadedBefore += chunk.size; progress.value = uploadedBefore;
-        }
-        var completeResponse = await fetch("/api/media/upload/complete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcelId: parcelId, key: init.key, uploadId: init.uploadId, fileName: file.name, mimeType: file.type, sizeBytes: file.size, replaceId: replaceId, parts: parts }) });
-        var completed = await completeResponse.json();
-        if (!completeResponse.ok) throw new Error(completed.error || "Could not finish upload");
-        status.textContent = "Saved " + file.name;
-        replaceId = null;
-      } catch (error) {
-        if (session) fetch("/api/media/upload/abort", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: session.key, uploadId: session.uploadId }) }).catch(function () {});
-        status.textContent = error.message || "Upload failed. Try again.";
-        showToast(status.textContent);
-        continue;
-      }
-    }
-    progress.hidden = true;
-    loadParcelMedia(parcelId);
+    $("#field-media").innerHTML = '<p class="media-visibility-note">Uploaded media is visible to people who can open this dashboard.</p>' + (items.length ? '<div class="media-gallery">' + cards + '</div>' : empty) + editor;
   }
   function renderDrawer(p) {
+    var surveyed = state.locations.find(function (row) { return row.isActive && (Number(row.sourceParcelId) === Number(p.id) || Number(row.siteNumber) === Number(p.id)); });
     var statuses = (p.statusExtents || []).length ? p.statusExtents.map(function (entry) {
       return '<div class="drawer-status"><span class="drawer-status-name">' + escapeHtml(entry.label) + '</span><span class="drawer-status-area">' + formatExtent(entry.acres,entry.guntas) + '</span></div>';
     }).join("") : '<div class="drawer-status"><span class="drawer-status-name">No status extent entered</span></div>';
+    var surveyedSection = surveyed
+      ? '<section class="drawer-section"><div class="drawer-section-head"><h3>Field survey record</h3><span>Updated ' + escapeHtml(new Date(surveyed.updatedAt).toLocaleDateString()) + '</span></div><div class="detail-grid"><div class="detail-field"><div class="detail-label">Geometry</div><div class="detail-value">' + (!surveyed.geometryType ? 'Coordinates pending' : surveyed.geometryType === 'point' ? 'Location pin' : surveyed.coordinates.length + '-vertex boundary') + '</div></div><div class="detail-field"><div class="detail-label">Surveyed status</div><div class="detail-value">' + escapeHtml(surveyed.status) + '</div></div><div class="detail-field"><div class="detail-label">Survey source</div><div class="detail-value">' + escapeHtml(surveyed.coordinateSource) + '</div></div><div class="detail-field"><div class="detail-label">Survey date</div><div class="detail-value">' + escapeHtml(surveyed.surveyDate || 'Not entered') + '</div></div></div>' + (surveyed.coordinates ? '<p class="source-caption">' + surveyed.coordinates.map(function (point, index) { return (index + 1) + '. ' + Number(point[0]).toFixed(7) + ', ' + Number(point[1]).toFixed(7); }).join('<br>') + '</p><button class="drawer-source-link" type="button" data-export-location="' + p.id + '">Download site KMZ for Google Earth</button>' : '') + '</section>'
+      : '<section class="drawer-section"><div class="drawer-section-head"><h3>Field survey record</h3><span>Coordinates pending</span></div><p class="source-caption">No surveyed coordinates have been added for this parcel yet.</p></section>';
     $("#drawer-content").innerHTML = '<div class="drawer-content">' +
-      '<div class="drawer-title-row"><div><div class="drawer-id">REGISTER NO. ' + String(p.id).padStart(3,"0") + '</div><h2 class="drawer-title">' + escapeHtml(p.village) + '</h2><p class="drawer-subtitle">' + escapeHtml(p.hobli) + ' hobli · ' + escapeHtml(p.taluk) + ' taluk</p></div></div>' +
-      '<div class="drawer-area"><div><span>Reported parcel extent</span><strong>' + formatExtent(p.areaAcres,p.areaGuntas) + '</strong></div><small>Source page ' + p.page + '</small></div>' +
+      '<div class="drawer-title-row"><div><div class="drawer-id">' + (p.id <= 79 ? 'REGISTER NO. ' : 'SITE NO. ') + String(p.id).padStart(3,"0") + '</div><h2 class="drawer-title">' + escapeHtml(p.village) + '</h2><p class="drawer-subtitle">' + escapeHtml(p.hobli) + ' hobli · ' + escapeHtml(p.taluk) + ' taluk</p></div></div>' +
+      '<div class="drawer-area"><div><span>' + (surveyed ? 'Surveyed site extent' : 'Reported parcel extent') + '</span><strong>' + formatExtent(p.areaAcres,p.areaGuntas) + '</strong></div><small>' + (p.page ? 'Source page ' + p.page : 'Field entry') + '</small></div>' +
       '<div class="detail-grid">' +
         '<div class="detail-field"><div class="detail-label">Survey number</div><div class="detail-value">' + escapeHtml(p.surveyNo) + '</div></div>' +
         '<div class="detail-field"><div class="detail-label">Assembly constituency</div><div class="detail-value">' + escapeHtml(p.constituency) + '</div></div>' +
         '<div class="detail-field"><div class="detail-label">Taluk</div><div class="detail-value">' + escapeHtml(p.taluk) + '</div></div>' +
         '<div class="detail-field"><div class="detail-label">Hobli</div><div class="detail-value">' + escapeHtml(p.hobli) + '</div></div>' +
       '</div>' +
-      '<section class="drawer-section"><div class="drawer-section-head"><h3>Status extents recorded</h3><span>as entered in PDF</span></div><div class="drawer-status-list">' + statuses + '</div><p class="source-caption">Status amounts are copied from their source columns. They may not reconcile with the parcel extent.</p></section>' +
+      '<section class="drawer-section"><div class="drawer-section-head"><h3>' + (surveyed ? 'Current site status' : 'Status extents recorded') + '</h3><span>' + (surveyed ? 'Field survey entry' : 'As entered in PDF') + '</span></div><div class="drawer-status-list">' + statuses + '</div><p class="source-caption">' + (surveyed ? 'Status and extent entered by an approved editor.' : 'Status amounts are copied from their source columns. They may not reconcile with the parcel extent.') + '</p></section>' +
+      surveyedSection +
       '<section class="drawer-section media-library-section"><div class="drawer-section-head"><h3>Site photos &amp; videos</h3><span>High-resolution uploads</span></div><div id="field-media"><p class="media-loading">Loading site photos and videos…</p></div></section>' +
-      '<section class="drawer-section site-notes-section"><div class="drawer-section-head"><h3>Site notes</h3><span>Shared parcel log</span></div><div id="field-notes"><p class="media-loading">Loading site notes…</p></div></section>' +
-      '<section class="drawer-section"><div class="drawer-section-head"><h3>GPS site photograph from PDF</h3><span>PDF row ' + String(p.id).padStart(3,"0") + '</span></div><img class="source-photo" src="' + escapeHtml(p.photo) + '" alt="Source GPS photo for ' + escapeHtml(p.village) + '"></section>' +
-      '<section class="drawer-section"><div class="drawer-section-head"><h3>Source row</h3><span>page ' + p.page + ' of 8</span></div><img class="source-row-image" src="' + escapeHtml(p.sourceRow) + '" alt="Original source row for parcel ' + p.id + ' on page ' + p.page + '"><p class="source-caption">The source row retains the Kannada locality spelling and the full remarks printed in the PDF.</p><a class="drawer-source-link" href="./source/land-details-20-11-2026.pdf#page=' + p.page + '" target="_blank" rel="noreferrer">Open this page in the source PDF</a></section>' +
+      (p.page ? '<section class="drawer-section"><div class="drawer-section-head"><h3>GPS site photograph from PDF</h3><span>PDF row ' + String(p.id).padStart(3,"0") + '</span></div><img class="source-photo" src="' + escapeHtml(p.photo) + '" alt="Source GPS photo for ' + escapeHtml(p.village) + '"></section>' +
+      '<section class="drawer-section"><div class="drawer-section-head"><h3>Source row</h3><span>page ' + p.page + ' of 8</span></div><img class="source-row-image" src="' + escapeHtml(p.sourceRow) + '" alt="Original source row for parcel ' + p.id + ' on page ' + p.page + '"><p class="source-caption">The source row retains the Kannada locality spelling and the full remarks printed in the PDF.</p><a class="drawer-source-link" href="./source/land-details-20-11-2026.pdf#page=' + p.page + '" target="_blank" rel="noreferrer">Open this page in the source PDF</a></section>' : '') +
       '</div>';
+  }
+  function exportLocationKml(id) {
+    var row = state.locations.find(function (item) { return item.isActive && (Number(item.sourceParcelId) === Number(id) || Number(item.siteNumber) === Number(id)); });
+    if (!row) return;
+    function xml(value) { return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
+    var name = row.village + ' · Survey ' + row.surveyNo;
+    var detail = ['Site No.: ' + row.siteNumber, 'Village: ' + row.village, 'Survey No.: ' + row.surveyNo, 'Constituency: ' + row.constituency, 'Taluk: ' + row.taluk, 'Status: ' + row.status, 'Extent: ' + row.areaAcres + ' acres ' + row.areaGuntas + ' guntas', 'Source: ' + row.coordinateSource].join('\n');
+    var geometry = row.geometryType === 'point'
+      ? '<Point><coordinates>' + row.coordinates[0][1] + ',' + row.coordinates[0][0] + ',0</coordinates></Point>'
+      : '<Polygon><outerBoundaryIs><LinearRing><coordinates>' + row.coordinates.concat([row.coordinates[0]]).map(function (point) { return point[1] + ',' + point[0] + ',0'; }).join(' ') + '</coordinates></LinearRing></outerBoundaryIs></Polygon>';
+    var content = '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + xml(name) + '</name><Placemark><name>' + xml(name) + '</name><description>' + xml(detail) + '</description><Style><PolyStyle><color>7f00cc66</color><outline>1</outline></PolyStyle><LineStyle><color>ff00804b</color><width>3</width></LineStyle></Style>' + geometry + '</Placemark></Document></kml>';
+    window.LandParcelGeoExport.downloadKmz(content, 'site-' + String(row.siteNumber).padStart(3, '0') + '-survey.kmz');
   }
   function openParcel(id) {
     var p = state.parcels.find(function (parcel) { return parcel.id === id; });
@@ -324,7 +223,6 @@
     document.body.style.overflow = "hidden";
     $("#close-drawer").focus();
     loadParcelMedia(p.id);
-    loadParcelNotes(p.id);
   }
   function closeDrawer() {
     $("#parcel-drawer").classList.remove("open");
@@ -364,20 +262,48 @@
     $("#export-csv").addEventListener("click",exportCsv);
     $("#close-drawer").addEventListener("click",closeDrawer);
     $("#drawer-backdrop").addEventListener("click",closeDrawer);
+    $("#drawer-content").addEventListener("click",function (event) { var button = event.target.closest('[data-export-location]'); if (button) exportLocationKml(button.getAttribute('data-export-location')); });
     document.addEventListener("keydown",function (event) {
       if (event.key === "Escape" && $("#parcel-drawer").classList.contains("open")) closeDrawer();
       if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === "k") { event.preventDefault(); setPage("parcels"); $("#search-input").focus(); }
     });
   }
+  function applySiteRecords() {
+    var entries = state.locations || [];
+    var merged = state.data.parcels.map(function (source) {
+      var row = entries.find(function (item) { return Number(item.sourceParcelId) === Number(source.id); });
+      if (!row) return Object.assign({}, source);
+      if (!row.isActive) return null;
+      return Object.assign({}, source, { village: row.village, constituency: row.constituency,
+        taluk: row.taluk, hobli: row.hobli, surveyNo: row.surveyNo, areaAcres: row.areaAcres,
+        areaGuntas: row.areaGuntas, sourceParcelId: row.sourceParcelId, surveyRecordId: row.id,
+        statusExtents: [{ key: statusKey(row.status), label: row.status, acres: row.areaAcres, guntas: row.areaGuntas }] });
+    }).filter(Boolean);
+    entries.filter(function (row) { return !row.sourceParcelId && row.isActive; }).forEach(function (row) {
+      merged.push({ id: row.siteNumber, sourceParcelId: null, surveyRecordId: row.id,
+        village: row.village, constituency: row.constituency, taluk: row.taluk, hobli: row.hobli,
+        surveyNo: row.surveyNo, areaAcres: row.areaAcres, areaGuntas: row.areaGuntas,
+        statusExtents: [{ key: statusKey(row.status), label: row.status, acres: row.areaAcres, guntas: row.areaGuntas }],
+        page: null, photo: null, sourceRow: null });
+    });
+    state.parcels = merged;
+    var registerEyebrow = $("#parcels-page .eyebrow");
+    if (registerEyebrow) registerEyebrow.innerHTML = 'LAND PARCEL REGISTER <span class="eyebrow-line"></span> ' + state.parcels.length + ' RECORDS';
+  }
   function init() {
     bindEvents();
     fetch("./data/parcels.json").then(function (response) { if (!response.ok) throw new Error("Could not load parcel data"); return response.json(); }).then(function (data) {
       state.data = data; state.parcels = data.parcels; fillFilters(); renderSummary(); renderRows();
-      var requestedParcel = Number(new URLSearchParams(window.location.search).get("parcel"));
-      if (Number.isInteger(requestedParcel) && state.parcels.some(function (parcel) { return parcel.id === requestedParcel; })) {
-        setPage("parcels");
-        openParcel(requestedParcel);
+      if (window.LandParcelMedia && window.LandParcelMedia.ready()) {
+        window.LandParcelMedia.listSites().then(function (rows) {
+          state.locations = rows; applySiteRecords(); fillFilters(); renderSummary(); renderRows();
+          if (state.selected && state.parcels.some(function (p) { return p.id === state.selected.id; })) renderDrawer(state.selected);
+          var liveRequested = Number(new URLSearchParams(window.location.search).get("parcel"));
+          if (Number.isInteger(liveRequested) && state.parcels.some(function (p) { return p.id === liveRequested; }) && (!state.selected || state.selected.id !== liveRequested)) openParcel(liveRequested);
+        }).catch(function () {});
       }
+      var requestedParcel = Number(new URLSearchParams(window.location.search).get("parcel"));
+      if (Number.isInteger(requestedParcel) && state.parcels.some(function (p) { return p.id === requestedParcel; })) openParcel(requestedParcel);
     }).catch(function () {
       $("#parcel-count").textContent = "Unavailable";
       $("#result-count").textContent = "Parcel data could not be loaded";

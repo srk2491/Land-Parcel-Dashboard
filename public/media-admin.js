@@ -16,7 +16,16 @@ function returnUrl(id) { return './index.html?parcel=' + encodeURIComponent(id);
 async function loadParcels() {
   var response = await fetch('./data/parcels.json');
   if (!response.ok) throw new Error('Could not load parcel register.');
-  var data = await response.json(); parcels = data.parcels || [];
+  var data = await response.json(), base = data.parcels || [], siteRows = [];
+  try { if (LandParcelMedia.ready()) siteRows = await LandParcelMedia.listSites(); } catch (_) {}
+  parcels = base.map(function (p) {
+    var row = siteRows.find(function (site) { return Number(site.sourceParcelId) === Number(p.id); });
+    if (row && !row.isActive) return null;
+    return row ? Object.assign({}, p, { village: row.village, surveyNo: row.surveyNo }) : p;
+  }).filter(Boolean);
+  siteRows.filter(function (site) { return !site.sourceParcelId && site.isActive; }).forEach(function (site) {
+    parcels.push({ id: site.siteNumber, village: site.village, surveyNo: site.surveyNo });
+  });
   var preferred = Number(new URLSearchParams(location.search).get('parcel'));
   $('parcel-select').innerHTML = parcels.map(function (p) {
     return '<option value="' + p.id + '">' + String(p.id).padStart(3, '0') + ' · ' + escapeHtml(p.village) + ' · Survey ' + escapeHtml(p.surveyNo) + '</option>';
@@ -72,6 +81,7 @@ function showManager() {
   var session = null; try { session = JSON.parse(sessionStorage.getItem('land-parcel-media-session-v1') || 'null'); } catch (_) {}
   $('signed-in-as').textContent = session && session.user ? 'Signed in as ' + session.user.email : '';
   renderGallery();
+  document.dispatchEvent(new Event('landparcel:authchanged'));
 }
 async function boot() {
   if (!LandParcelMedia.ready()) { $('login-panel').hidden = true; $('setup-note').hidden = false; return; }

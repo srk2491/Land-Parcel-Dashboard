@@ -53,12 +53,39 @@
       <p id="manager-status" class="status" role="status" aria-live="polite"></p>
       <div class="gallery-heading"><h2>Published media for this parcel</h2><span id="item-count">0 items</span></div>
       <div id="gallery" class="gallery"></div>
+      <section class="survey-section" aria-labelledby="survey-heading">
+        <div class="gallery-heading"><div><h2 id="survey-heading">Survey details and coordinates</h2><p class="hint">Enter one coordinate for a site pin, or paste every boundary vertex in order for a parcel shape.</p></div></div>
+        <form id="survey-form" class="survey-form" novalidate>
+          <div class="survey-grid">
+            <label>Parcel / site<select id="survey-parcel" required></select></label>
+            <label>Geometry<select id="geometry-type"><option value="pending">Details only — coordinates pending</option><option value="polygon">Parcel boundary (3+ vertices)</option><option value="point">Single location pin</option></select></label>
+            <label>Village / site name<input id="site-village" required maxlength="160"></label>
+            <label>Survey number<input id="site-survey" required maxlength="120"></label>
+            <label>Constituency<input id="site-constituency" required maxlength="120"></label>
+            <label>Taluk<input id="site-taluk" required maxlength="120"></label>
+            <label>Hobli<input id="site-hobli" required maxlength="120"></label>
+            <label>Status<select id="site-status" required><option value="">Choose status</option><option>Available at site</option><option>Land dispute / court record</option><option>Encroachment</option><option>No approach road</option><option>Nala / pit area</option><option>Hill / rocky area</option><option>Survey / re-survey</option><option>Ashraya scheme</option><option>Other</option></select></label>
+            <label>Area (acres)<input id="site-acres" type="number" min="0" step="0.01" required></label>
+            <label>Additional area (guntas)<input id="site-guntas" type="number" min="0" max="39.99" step="0.01" required></label>
+            <label>Survey date<input id="survey-date" type="date"></label>
+            <label>Coordinate source<input id="coordinate-source" value="Field survey" maxlength="120" required></label>
+          </div>
+          <label class="coordinate-label">Coordinates (one “latitude, longitude” pair per line)<textarea id="site-coordinates" rows="6" placeholder="12.98540537, 77.59588672&#10;12.98549893, 77.59614732&#10;12.98593802, 77.59584423&#10;12.98571390, 77.59568531" required></textarea></label>
+          <p class="hint">For a polygon, list the vertices in order around the boundary. Do not repeat the first coordinate at the end; the map export closes the shape.</p>
+          <div id="survey-validation" class="status" role="status" aria-live="polite"></div>
+          <div class="survey-actions"><button id="save-survey" type="submit">Validate and save site</button><button id="download-kml" class="secondary-button" type="button">Download Google Earth KMZ</button><button id="remove-site" class="danger-button" type="button" hidden>Remove site</button></div>
+        </form>
+        <div class="gallery-heading"><h2>Saved surveyed sites</h2><span id="survey-count">0 sites</span></div>
+        <div id="saved-sites" class="saved-sites"><p class="empty">No surveyed coordinates saved yet.</p></div>
+      </section>
     </section>
 
     <p id="setup-note" class="setup-note" hidden>Supabase media storage is not configured. Complete the setup steps in the project README first.</p>
   </main>
   <script src="./media-config.js"></script>
   <script src="./media-cloud.js"></script>
+  <script src="./geo-export.js"></script>
   <script src="./media-admin.js" defer></script>
+  <script src="./site-entry-admin.js" defer></script>
 </body>
 </html>
