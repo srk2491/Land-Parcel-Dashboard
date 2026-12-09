@@ -24,6 +24,14 @@
     var o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
     return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
   }
+  function hasCrossings(coords) {
+    if (!coords || coords.length < 4) return false;
+    for (var i = 0; i < coords.length; i += 1) for (var j = i + 1; j < coords.length; j += 1) {
+      if (j === i || j === i + 1 || (i === 0 && j === coords.length - 1)) continue;
+      if (intersects(coords[i], coords[(i + 1) % coords.length], coords[j], coords[(j + 1) % coords.length])) return true;
+    }
+    return false;
+  }
   function areaSqM(points) {
     var rad = Math.PI / 180, lat0 = points.reduce(function (sum, p) { return sum + p[0]; }, 0) / points.length * rad;
     var xy = points.map(function (p) { return [p[1] * rad * 6371008.8 * Math.cos(lat0), p[0] * rad * 6371008.8]; });
@@ -31,7 +39,7 @@
     return Math.abs(twice) / 2;
   }
   function validate() {
-    var errors = [], shape = text('geometry-type'), coords = null;
+    var errors = [], warnings = [], shape = text('geometry-type'), coords = null, crossing = false;
     ['site-village','site-survey','site-constituency','site-taluk','site-hobli','site-status','site-acres','site-guntas','coordinate-source'].forEach(function (id) { if (!text(id)) errors.push('Complete all required site details.'); });
     if (shape === 'pending') {
       if (text('site-coordinates')) errors.push('Choose point or parcel boundary if you are entering coordinates.');
@@ -43,18 +51,16 @@
         var seen = new Set();
         coords.forEach(function (p, i) { var key = p[0].toFixed(8) + ',' + p[1].toFixed(8); if (seen.has(key)) errors.push('Coordinate pairs must not repeat.'); seen.add(key); if (i && p[0] === coords[i-1][0] && p[1] === coords[i-1][1]) errors.push('Adjacent vertices must be different.'); });
         if (shape === 'polygon' && coords.length >= 3) {
-          for (var i = 0; i < coords.length; i += 1) for (var j = i + 1; j < coords.length; j += 1) {
-            if (j === i || j === i + 1 || (i === 0 && j === coords.length - 1)) continue;
-            if (intersects(coords[i], coords[(i + 1) % coords.length], coords[j], coords[(j + 1) % coords.length])) errors.push('The boundary lines cross. Recheck the order of the vertices.');
-          }
-          if (coords.length >= 3 && areaSqM(coords) < 1) errors.push('These vertices do not form a usable boundary. Check the coordinate order and values.');
+          crossing = hasCrossings(coords);
+          if (crossing) warnings.push('Warning: the entered order makes the boundary lines cross. The points can still be saved and exported for a provisional Google Earth review; the KMZ will show numbered points and connecting lines, not a filled parcel.');
+          else if (coords.length >= 3 && areaSqM(coords) < 1) errors.push('These vertices do not form a usable boundary. Check the coordinate order and values.');
         }
       }
     }
     var acres = Number(text('site-acres')), guntas = Number(text('site-guntas'));
     if (!Number.isFinite(acres) || acres < 0) errors.push('Acres must be zero or greater.');
     if (!Number.isFinite(guntas) || guntas < 0 || guntas >= 40) errors.push('Guntas must be at least 0 and less than 40.');
-    return { errors: Array.from(new Set(errors)), coordinates: coords, geometryType: shape === 'pending' ? null : shape };
+    return { errors: Array.from(new Set(errors)), warnings: Array.from(new Set(warnings)), crossing: crossing, coordinates: coords, geometryType: shape === 'pending' ? null : shape };
   }
   function selectRecord() {
     var key = $('survey-parcel').value;
@@ -101,18 +107,22 @@
       areaAcres: Number(text('site-acres')), areaGuntas: Number(text('site-guntas')),
       surveyDate: text('survey-date') || null, coordinateSource: text('coordinate-source') || 'Field survey' };
   }
-  function makeKml(data, coords) {
+  function makeKml(data, coords, crossing) {
     function xml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
     var name = data.village + ' · Survey ' + data.surveyNo;
     var details = ['Site No.: ' + data.siteNumber, 'Village: ' + data.village, 'Survey No.: ' + data.surveyNo, 'Constituency: ' + data.constituency, 'Taluk: ' + data.taluk, 'Status: ' + data.status, 'Extent: ' + data.areaAcres + ' acres ' + data.areaGuntas + ' guntas', 'Source: ' + data.coordinateSource].join('\n');
     var geometry = data.geometryType === 'point'
       ? '<Point><coordinates>' + coords[0][1] + ',' + coords[0][0] + ',0</coordinates></Point>'
-      : '<Polygon><outerBoundaryIs><LinearRing><coordinates>' + coords.concat([coords[0]]).map(function (p) { return p[1] + ',' + p[0] + ',0'; }).join(' ') + '</coordinates></LinearRing></outerBoundaryIs></Polygon>';
-    return '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + xml(name) + '</name><Placemark><name>' + xml(name) + '</name><description>' + xml(details) + '</description><Style><PolyStyle><color>7f00cc66</color><outline>1</outline></PolyStyle><LineStyle><color>ff00804b</color><width>3</width></LineStyle></Style>' + geometry + '</Placemark></Document></kml>';
+      : crossing
+        ? '<LineString><tessellate>1</tessellate><coordinates>' + coords.concat([coords[0]]).map(function (p) { return p[1] + ',' + p[0] + ',0'; }).join(' ') + '</coordinates></LineString>'
+        : '<Polygon><outerBoundaryIs><LinearRing><coordinates>' + coords.concat([coords[0]]).map(function (p) { return p[1] + ',' + p[0] + ',0'; }).join(' ') + '</coordinates></LinearRing></outerBoundaryIs></Polygon>';
+    var vertexPlacemarks = crossing ? coords.map(function (p, i) { return '<Placemark><name>Vertex ' + (i + 1) + '</name><Point><coordinates>' + p[1] + ',' + p[0] + ',0</coordinates></Point></Placemark>'; }).join('') : '';
+    var exportDetails = crossing ? details + '\n\nPROVISIONAL: entered vertex order crosses. This file shows the numbered vertices and connecting lines for review; it does not represent a confirmed parcel boundary.' : details;
+    return '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + xml(name) + '</name><Placemark><name>' + xml(name + (crossing ? ' · PROVISIONAL OUTLINE' : '')) + '</name><description>' + xml(exportDetails) + '</description><Style><PolyStyle><color>7f00cc66</color><outline>1</outline></PolyStyle><LineStyle><color>ff00804b</color><width>3</width></LineStyle></Style>' + geometry + '</Placemark>' + vertexPlacemarks + '</Document></kml>';
   }
   function exportKmz(record) {
     if (!record || !record.geometryType || !record.coordinates || !record.coordinates.length) { setMessage('Add coordinates before exporting a Google Earth file.', true); return; }
-    LandParcelGeoExport.downloadKmz(makeKml(record, record.coordinates), 'site-' + String(record.siteNumber).padStart(3, '0') + '.kmz');
+    LandParcelGeoExport.downloadKmz(makeKml(record, record.coordinates, record.geometryType === 'polygon' && hasCrossings(record.coordinates)), 'site-' + String(record.siteNumber).padStart(3, '0') + '.kmz');
   }
   function renderSaved() {
     var visible = saved.filter(function (row) { return row.isActive; });
@@ -143,13 +153,13 @@
   document.addEventListener('landparcel:authchanged', boot);
   $('survey-parcel').addEventListener('change', selectRecord);
   $('geometry-type').addEventListener('change', function () { var pending = text('geometry-type') === 'pending'; $('site-coordinates').required = !pending; if (pending) $('site-coordinates').value = ''; });
-  $('download-kml').addEventListener('click', function () { var result = validate(); if (result.errors.length) { setMessage(result.errors.join(' '), true); return; } exportKmz(Object.assign(payload(result), { siteNumber: current ? current.siteNumber : ($('survey-parcel').value === 'new' ? 'new' : $('survey-parcel').value) })); });
+  $('download-kml').addEventListener('click', function () { var result = validate(); if (result.errors.length) { setMessage(result.errors.join(' '), true); return; } exportKmz(Object.assign(payload(result), { siteNumber: current ? current.siteNumber : ($('survey-parcel').value === 'new' ? 'new' : $('survey-parcel').value) })); setMessage(result.warnings.length ? result.warnings.join(' ') : 'Google Earth KMZ downloaded.'); });
   $('survey-form').addEventListener('submit', async function (event) {
     event.preventDefault(); var result = validate();
     if (result.errors.length) { setMessage(result.errors.join(' '), true); return; }
     var data = payload(result), button = $('save-survey'); button.disabled = true;
     var enteredSqM = (data.areaAcres + data.areaGuntas / 40) * 4046.8564224;
-    if (result.geometryType === 'polygon' && enteredSqM > 0) {
+    if (result.geometryType === 'polygon' && !result.crossing && enteredSqM > 0) {
       var measuredSqM = areaSqM(result.coordinates), difference = Math.abs(measuredSqM - enteredSqM) / enteredSqM;
       if (difference > 0.2 && !window.confirm('Coordinate-based area is about ' + Math.round(measuredSqM) + ' m²; entered extent is about ' + Math.round(enteredSqM) + ' m². Check the coordinates and units. Save anyway?')) { button.disabled = false; return; }
     }
@@ -157,7 +167,7 @@
       var response = await LandParcelMedia.saveSite(data); var priorKey = data.sourceParcelId ? String(data.sourceParcelId) : (current ? 'site:' + current.id : null);
       await refresh(priorKey || 'new');
       if (response && !data.sourceParcelId) { $('survey-parcel').value = 'site:' + response.id; selectRecord(); }
-      setMessage('Saved. The site record is shared on the dashboard; you can edit it or add coordinates later.');
+    setMessage('Saved. The site record is shared on the dashboard; you can edit it or add coordinates later.' + (result.warnings.length ? ' ' + result.warnings.join(' ') : ''));
     } catch (error) { setMessage(error.message || 'Could not save this site.', true); }
     finally { button.disabled = false; }
   });
