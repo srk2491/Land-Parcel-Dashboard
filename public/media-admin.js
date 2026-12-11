@@ -24,16 +24,16 @@ async function loadParcels() {
     return row ? Object.assign({}, p, { village: row.village, surveyNo: row.surveyNo }) : p;
   }).filter(Boolean);
   siteRows.filter(function (site) { return !site.sourceParcelId && site.isActive; }).forEach(function (site) {
-    parcels.push({ id: site.siteNumber, village: site.village, surveyNo: site.surveyNo });
+    parcels.push({ id: site.siteNumber, publicId: site.displayNumber, village: site.village, surveyNo: site.surveyNo });
   });
   var preferred = Number(new URLSearchParams(location.search).get('parcel'));
   $('parcel-select').innerHTML = parcels.map(function (p) {
-    return '<option value="' + p.id + '">' + String(p.id).padStart(3, '0') + ' · ' + escapeHtml(p.village) + ' · Survey ' + escapeHtml(p.surveyNo) + '</option>';
+    return '<option value="' + p.id + '">' + String(p.publicId || p.id).padStart(3, '0') + ' · ' + escapeHtml(p.village) + ' · Survey ' + escapeHtml(p.surveyNo) + '</option>';
   }).join('');
   if (parcels.some(function (p) { return p.id === preferred; })) $('parcel-select').value = String(preferred);
   updateReturnLink();
 }
-function updateReturnLink() { $('return-link').href = returnUrl(selectedId() || 1); }
+function updateReturnLink() { var selected = parcels.find(function (p) { return p.id === selectedId(); }); $('return-link').href = returnUrl(selected ? selected.publicId || selected.id : 1); }
 async function renderGallery() {
   var id = selectedId(); updateReturnLink();
   $('gallery').replaceChildren();

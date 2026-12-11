@@ -93,13 +93,13 @@
   function fillSiteOptions(preferred) {
     var options = ['<option value="new">＋ Add a new site</option>'];
     options = options.concat(parcels.map(function (p) { var row = sourceRecord(p.id); return '<option value="' + p.id + '">' + (row && !row.isActive ? 'Removed · ' : '') + 'PDF register ' + String(p.id).padStart(3, '0') + ' · ' + escapeHtml(p.village) + ' · Survey ' + escapeHtml(p.surveyNo) + '</option>'; }));
-    options = options.concat(saved.filter(function (row) { return !row.sourceParcelId; }).map(function (row) { return '<option value="site:' + escapeHtml(row.id) + '">' + (row.isActive ? 'Added site ' : 'Removed site ') + String(row.siteNumber).padStart(3, '0') + ' · ' + escapeHtml(row.village) + ' · Survey ' + escapeHtml(row.surveyNo) + '</option>'; }));
+    options = options.concat(saved.filter(function (row) { return !row.sourceParcelId; }).map(function (row) { return '<option value="site:' + escapeHtml(row.id) + '">' + (row.isActive ? 'Added site ' : 'Removed site ') + String(row.displayNumber || row.siteNumber).padStart(3, '0') + ' · ' + escapeHtml(row.village) + ' · Survey ' + escapeHtml(row.surveyNo) + '</option>'; }));
     $('survey-parcel').innerHTML = options.join('');
     if (preferred && Array.prototype.some.call($('survey-parcel').options, function (o) { return o.value === preferred; })) $('survey-parcel').value = preferred;
   }
   function payload(result) {
     var key = $('survey-parcel').value;
-    return { id: current && current.id || null,
+    return { id: current && current.id || null, displayNumber: current && current.displayNumber || null,
       sourceParcelId: key !== 'new' && key.indexOf('site:') !== 0 ? Number(key) : null,
       geometryType: result.geometryType, coordinates: result.coordinates,
       constituency: text('site-constituency'), taluk: text('site-taluk'), hobli: text('site-hobli'),
@@ -110,7 +110,7 @@
   function makeKml(data, coords, crossing) {
     function xml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
     var name = data.village + ' · Survey ' + data.surveyNo;
-    var details = ['Site No.: ' + data.siteNumber, 'Village: ' + data.village, 'Survey No.: ' + data.surveyNo, 'Constituency: ' + data.constituency, 'Taluk: ' + data.taluk, 'Status: ' + data.status, 'Extent: ' + data.areaAcres + ' acres ' + data.areaGuntas + ' guntas', 'Source: ' + data.coordinateSource].join('\n');
+    var details = ['Site No.: ' + (data.displayNumber || data.siteNumber), 'Village: ' + data.village, 'Survey No.: ' + data.surveyNo, 'Constituency: ' + data.constituency, 'Taluk: ' + data.taluk, 'Status: ' + data.status, 'Extent: ' + data.areaAcres + ' acres ' + data.areaGuntas + ' guntas', 'Source: ' + data.coordinateSource].join('\n');
     var geometry = data.geometryType === 'point'
       ? '<Point><coordinates>' + coords[0][1] + ',' + coords[0][0] + ',0</coordinates></Point>'
       : crossing
@@ -122,7 +122,7 @@
   }
   function exportKmz(record) {
     if (!record || !record.geometryType || !record.coordinates || !record.coordinates.length) { setMessage('Add coordinates before exporting a Google Earth file.', true); return; }
-    LandParcelGeoExport.downloadKmz(makeKml(record, record.coordinates, record.geometryType === 'polygon' && hasCrossings(record.coordinates)), 'site-' + String(record.siteNumber).padStart(3, '0') + '.kmz');
+    LandParcelGeoExport.downloadKmz(makeKml(record, record.coordinates, record.geometryType === 'polygon' && hasCrossings(record.coordinates)), 'site-' + String(record.displayNumber || record.siteNumber).padStart(3, '0') + '.kmz');
   }
   function renderSaved() {
     var visible = saved.filter(function (row) { return row.isActive; });
@@ -130,7 +130,7 @@
     if (!saved.length) { $('saved-sites').innerHTML = '<p class="empty">No survey records saved yet.</p>'; return; }
     $('saved-sites').innerHTML = saved.slice().sort(function (a,b) { return a.siteNumber-b.siteNumber; }).map(function (row) {
       var key = row.sourceParcelId ? String(row.sourceParcelId) : 'site:' + row.id;
-      return '<div class="saved-site-row"><button type="button" class="saved-site" data-site-key="' + escapeHtml(key) + '"><strong>' + String(row.siteNumber).padStart(3, '0') + ' · ' + escapeHtml(row.village) + (row.isActive ? '' : ' · Removed') + '</strong><span>Survey ' + escapeHtml(row.surveyNo) + ' · ' + escapeHtml(row.geometryType === 'point' ? 'Location pin' : row.geometryType === 'polygon' ? row.coordinates.length + '-vertex boundary' : 'Coordinates pending') + '</span></button>' + (row.geometryType ? '<button type="button" class="site-kmz" data-kmz-id="' + escapeHtml(row.id) + '">KMZ</button>' : '') + '</div>';
+      return '<div class="saved-site-row"><button type="button" class="saved-site" data-site-key="' + escapeHtml(key) + '"><strong>' + String(row.displayNumber || row.siteNumber).padStart(3, '0') + ' · ' + escapeHtml(row.village) + (row.isActive ? '' : ' · Removed') + '</strong><span>Survey ' + escapeHtml(row.surveyNo) + ' · ' + escapeHtml(row.geometryType === 'point' ? 'Location pin' : row.geometryType === 'polygon' ? row.coordinates.length + '-vertex boundary' : 'Coordinates pending') + '</span></button>' + (row.geometryType ? '<button type="button" class="site-kmz" data-kmz-id="' + escapeHtml(row.id) + '">KMZ</button>' : '') + '</div>';
     }).join('');
     Array.prototype.forEach.call(document.querySelectorAll('.saved-site'), function (button) { button.addEventListener('click', function () { $('survey-parcel').value = button.dataset.siteKey; selectRecord(); window.scrollTo({ top: $('survey-form').offsetTop, behavior: 'smooth' }); }); });
     Array.prototype.forEach.call(document.querySelectorAll('.site-kmz'), function (button) { button.addEventListener('click', function () { var row = saved.find(function (r) { return r.id === button.dataset.kmzId; }); exportKmz(row); }); });

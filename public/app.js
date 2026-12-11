@@ -143,7 +143,8 @@
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
     return value.toFixed(unit === 0 ? 0 : 1) + " " + units[unit];
   }
-  function loadParcelMedia(parcelId) {
+  function loadParcelMedia(parcelId, mediaId) {
+    mediaId = mediaId || parcelId;
     var target = $("#field-media");
     if (!target) return;
     target.innerHTML = '<p class="media-loading">Loading site photos and videos…</p>';
@@ -151,15 +152,15 @@
       target.innerHTML = '<p class="media-readonly">Online photo and video storage has not been configured yet.</p>';
       return;
     }
-    Promise.all([window.LandParcelMedia.list(parcelId), window.LandParcelMedia.getAccess()]).then(function (results) {
-      renderParcelMedia(parcelId, results[0], results[1]);
+    Promise.all([window.LandParcelMedia.list(mediaId), window.LandParcelMedia.getAccess()]).then(function (results) {
+      renderParcelMedia(parcelId, mediaId, results[0], results[1]);
     }).catch(function () {
       if (state.selected && state.selected.id === parcelId) {
         $("#field-media").innerHTML = '<p class="media-error">The media library could not be loaded. Try closing and reopening this parcel.</p>';
       }
     });
   }
-  function renderParcelMedia(parcelId, items, access) {
+  function renderParcelMedia(parcelId, mediaId, items, access) {
     if (!state.selected || state.selected.id !== parcelId) return;
     var cards = items.map(function (item) {
       var url = item.url;
@@ -169,15 +170,15 @@
       return '<article class="media-card">' + preview + '<div class="media-card-info"><strong title="' + escapeHtml(item.fileName) + '">' + escapeHtml(item.fileName) + '</strong><span>' + (item.mediaType === "video" ? "Video" : "Photo") + ' · ' + formatBytes(item.sizeBytes) + '</span></div></article>';
     }).join("");
     var editor = access.isAdmin
-      ? '<a class="media-signin" href="/media-admin.html?parcel=' + encodeURIComponent(parcelId) + '">Manage photos and videos for this parcel</a>'
+      ? '<a class="media-signin" href="/media-admin.html?parcel=' + encodeURIComponent(mediaId) + '">Manage photos and videos for this parcel</a>'
       : (!access.signedIn
-        ? '<a class="media-signin" href="/media-admin.html?parcel=' + encodeURIComponent(parcelId) + '">Sign in to upload media</a>'
+        ? '<a class="media-signin" href="/media-admin.html?parcel=' + encodeURIComponent(mediaId) + '">Sign in to upload media</a>'
         : '<p class="media-readonly">Media editing is restricted to approved editors.</p>');
     var empty = items.length ? '' : '<p class="media-empty">No high-resolution photos or videos have been uploaded for this parcel yet.</p>';
     $("#field-media").innerHTML = '<p class="media-visibility-note">Uploaded media is visible to people who can open this dashboard.</p>' + (items.length ? '<div class="media-gallery">' + cards + '</div>' : empty) + editor;
   }
   function renderDrawer(p) {
-    var surveyed = state.locations.find(function (row) { return row.isActive && (Number(row.sourceParcelId) === Number(p.id) || Number(row.siteNumber) === Number(p.id)); });
+    var surveyed = state.locations.find(function (row) { return row.isActive && (Number(row.sourceParcelId) === Number(p.id) || Number(row.displayNumber || row.siteNumber) === Number(p.id)); });
     var statuses = (p.statusExtents || []).length ? p.statusExtents.map(function (entry) {
       return '<div class="drawer-status"><span class="drawer-status-name">' + escapeHtml(entry.label) + '</span><span class="drawer-status-area">' + formatExtent(entry.acres,entry.guntas) + '</span></div>';
     }).join("") : '<div class="drawer-status"><span class="drawer-status-name">No status extent entered</span></div>';
@@ -201,16 +202,16 @@
       '</div>';
   }
   function exportLocationKml(id) {
-    var row = state.locations.find(function (item) { return item.isActive && (Number(item.sourceParcelId) === Number(id) || Number(item.siteNumber) === Number(id)); });
+    var row = state.locations.find(function (item) { return item.isActive && (Number(item.sourceParcelId) === Number(id) || Number(item.displayNumber || item.siteNumber) === Number(id)); });
     if (!row) return;
     function xml(value) { return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
     var name = row.village + ' · Survey ' + row.surveyNo;
-    var detail = ['Site No.: ' + row.siteNumber, 'Village: ' + row.village, 'Survey No.: ' + row.surveyNo, 'Constituency: ' + row.constituency, 'Taluk: ' + row.taluk, 'Status: ' + row.status, 'Extent: ' + row.areaAcres + ' acres ' + row.areaGuntas + ' guntas', 'Source: ' + row.coordinateSource].join('\n');
+    var detail = ['Site No.: ' + (row.displayNumber || row.siteNumber), 'Village: ' + row.village, 'Survey No.: ' + row.surveyNo, 'Constituency: ' + row.constituency, 'Taluk: ' + row.taluk, 'Status: ' + row.status, 'Extent: ' + row.areaAcres + ' acres ' + row.areaGuntas + ' guntas', 'Source: ' + row.coordinateSource].join('\n');
     var geometry = row.geometryType === 'point'
       ? '<Point><coordinates>' + row.coordinates[0][1] + ',' + row.coordinates[0][0] + ',0</coordinates></Point>'
       : '<Polygon><outerBoundaryIs><LinearRing><coordinates>' + row.coordinates.concat([row.coordinates[0]]).map(function (point) { return point[1] + ',' + point[0] + ',0'; }).join(' ') + '</coordinates></LinearRing></outerBoundaryIs></Polygon>';
     var content = '<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>' + xml(name) + '</name><Placemark><name>' + xml(name) + '</name><description>' + xml(detail) + '</description><Style><PolyStyle><color>7f00cc66</color><outline>1</outline></PolyStyle><LineStyle><color>ff00804b</color><width>3</width></LineStyle></Style>' + geometry + '</Placemark></Document></kml>';
-    window.LandParcelGeoExport.downloadKmz(content, 'site-' + String(row.siteNumber).padStart(3, '0') + '-survey.kmz');
+    window.LandParcelGeoExport.downloadKmz(content, 'site-' + String(row.displayNumber || row.siteNumber).padStart(3, '0') + '-survey.kmz');
   }
   function openParcel(id) {
     var p = state.parcels.find(function (parcel) { return parcel.id === id; });
@@ -222,7 +223,7 @@
     $("#parcel-drawer").setAttribute("aria-hidden","false");
     document.body.style.overflow = "hidden";
     $("#close-drawer").focus();
-    loadParcelMedia(p.id);
+    loadParcelMedia(p.id, p.mediaParcelId || p.id);
   }
   function closeDrawer() {
     $("#parcel-drawer").classList.remove("open");
@@ -280,7 +281,7 @@
         statusExtents: [{ key: statusKey(row.status), label: row.status, acres: row.areaAcres, guntas: row.areaGuntas }] });
     }).filter(Boolean);
     entries.filter(function (row) { return !row.sourceParcelId && row.isActive; }).forEach(function (row) {
-      merged.push({ id: row.siteNumber, sourceParcelId: null, surveyRecordId: row.id,
+      merged.push({ id: row.displayNumber || row.siteNumber, mediaParcelId: row.siteNumber, sourceParcelId: null, surveyRecordId: row.id,
         village: row.village, constituency: row.constituency, taluk: row.taluk, hobli: row.hobli,
         surveyNo: row.surveyNo, areaAcres: row.areaAcres, areaGuntas: row.areaGuntas,
         statusExtents: [{ key: statusKey(row.status), label: row.status, acres: row.areaAcres, guntas: row.areaGuntas }],

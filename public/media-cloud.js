@@ -137,7 +137,7 @@
     if (!ready()) return [];
     var rows = await request('/rest/v1/land_parcel_sites?select=*&order=site_number.asc');
     return (rows || []).map(function (row) {
-      return { id: row.id, siteNumber: Number(row.site_number), sourceParcelId: row.source_parcel_id == null ? null : Number(row.source_parcel_id),
+      return { id: row.id, siteNumber: Number(row.site_number), displayNumber: Number(row.display_site_number || row.site_number), sourceParcelId: row.source_parcel_id == null ? null : Number(row.source_parcel_id),
         isActive: row.is_active, geometryType: row.geometry_type,
         coordinates: row.coordinates, constituency: row.constituency, taluk: row.taluk,
         hobli: row.hobli, village: row.village, surveyNo: row.survey_no,
